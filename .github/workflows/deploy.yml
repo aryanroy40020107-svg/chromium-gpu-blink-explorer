@@ -1,0 +1,64 @@
+name: Build and Deploy Chromium GPU & Blink Explorer
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout script repository
+        uses: actions/checkout@v4
+
+      - name: Sparse-checkout Chromium Chromosomes 3 & 4 (Genes #12-#22 + Foundation Bones)
+        run: |
+          mkdir -p /tmp/repos
+          M76_TAG=$(git ls-remote --tags --refs https://github.com/chromium/chromium.git 'refs/tags/76.0.3809.*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+          M100_TAG=$(git ls-remote --tags --refs https://github.com/chromium/chromium.git 'refs/tags/100.0.4896.*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+          LATEST_TAG=$(git ls-remote --tags --refs https://github.com/chromium/chromium.git 'refs/tags/1[3-5][0-9].0.*' | awk -F/ '{print $3}' | sort -V | tail -n 1)
+
+          for PAIR in "$M76_TAG:chromium-m76" "$M100_TAG:chromium-m100" "$LATEST_TAG:chromium-latest"; do
+            SRC_TAG="${PAIR%%:*}"
+            DST_DIR="${PAIR##*:}"
+            if [ -n "$SRC_TAG" ]; then
+              git clone --depth 1 --filter=blob:none --sparse --branch "$SRC_TAG" \
+                https://github.com/chromium/chromium.git "/tmp/repos/$DST_DIR"
+              git -C "/tmp/repos/$DST_DIR" sparse-checkout set \
+                gpu/command_buffer/service \
+                gpu/command_buffer/client \
+                gpu/vulkan \
+                components/viz/service/display \
+                components/viz/service/frame_sinks \
+                cc/trees \
+                cc/scheduler \
+                cc/raster \
+                ui/gfx/linux \
+                ui/gl \
+                third_party/blink/renderer/core/html/parser \
+                third_party/blink/renderer/core/dom \
+                third_party/blink/renderer/core/css \
+                third_party/blink/renderer/core/layout \
+                third_party/blink/renderer/core/paint \
+                third_party/blink/renderer/bindings/core/v8 \
+                third_party/blink/renderer/platform/graphics/paint
+            fi
+          done
+
+      - name: Generate Multi-Version Clickable HTML
+        run: |
+          python3 build_html.py /tmp/repos /tmp/site
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: /tmp/site
+
+      - name: Deploy to GitHub Pages
+        uses: actions/deploy-pages@v4
